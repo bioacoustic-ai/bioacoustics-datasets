@@ -1,0 +1,2 @@
+matplotlib==3.10
+pydantic==2.13
