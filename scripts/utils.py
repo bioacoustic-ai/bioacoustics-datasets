@@ -17,7 +17,6 @@ from pydantic import (
 
 class Dataset(BaseModel):
     additionalDescription: str | None = None
-    annotationsType: str | None = None
     captureDevice: str | None = None
     continent: str | None = None
     countryCode: str | list[str] | None = None
@@ -32,7 +31,7 @@ class Dataset(BaseModel):
     name: str
     numAnnotations: NonNegativeInt | None = None
     numAudioFiles: PositiveInt | None = None
-    # numClasses: PositiveInt | None = None
+    numClasses: PositiveInt | list[PositiveInt]
     numSpecies: PositiveInt | None = None
     paperLink: AnyHttpUrl | None = None
     physicalSetting: str | None = None
@@ -42,7 +41,9 @@ class Dataset(BaseModel):
     sampleRate: PositiveFloat | str | None = None
     sizeInGb: PositiveFloat | None = None
     taxonomicClass: str | None = None
+    tasks: str | list[str]
     title: str | None = None
+    totalAnnotatedDuration: PositiveFloat | None = None
     totalDuration: PositiveFloat | None = None
 
     # The mode before validates the raw values before pydantic parses them
@@ -86,11 +87,16 @@ def get_subset_datasets(num_datasets):
     all_datasets = sorted(all_datasets)
     random.seed(42)
     subset_list = random.sample(all_datasets, k=num_datasets)
-    datasets_to_exclude = ["Congo Soundscapes.json"]
+    datasets_to_exclude = [
+        "Congo Soundscapes.json",
+        "BirdVox-ANAFCC.json",
+        "WMW Bird DCASE.json",
+        "ReefSet.json",
+        "Zebra finch.json",
+    ]
     tmp_subset_list = []
     for d in subset_list:
-        if d in datasets_to_exclude:
-            tmp_subset_list.remove(d)
+        if d.name in datasets_to_exclude:
             continue
 
         tmp_folder = Path(__file__).parent.parent / "datasets_json_subset"
