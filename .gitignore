@@ -166,3 +166,4 @@ cython_debug/
 datasets_json_subset/
 datasets_to_exclude/
 datasets_paper_version/
+plots/

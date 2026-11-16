@@ -1,8 +1,8 @@
+import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
 from pydantic import (
     AnyHttpUrl,
     BaseModel,
@@ -10,9 +10,8 @@ from pydantic import (
     NonNegativeInt,
     PositiveInt,
     field_validator,
+    model_validator,
 )
-
-from scripts.utils import read_json
 
 
 class DatasetPaper(BaseModel):
@@ -21,19 +20,19 @@ class DatasetPaper(BaseModel):
     paperLink: AnyHttpUrl | None = None
     collectionType: str | None = None
     locality: str | None = None
-    coordinates: list[str] | list[list[str]] | None = None
+    coordinates: list[float] | list[list[float]] | str | None = None
     datePublished: date | None | str = None
     isSubset: bool | None = None
     labellingLevel: str | None = None
     license: str | None = None
     numAnnotations: NonNegativeInt | None = None
     annotationsType: str | None = None
-    numClasses: PositiveInt | list[PositiveInt] | str | None = None
+    numClasses: PositiveInt | list[PositiveInt] | None = None
     tasks: str | list[str] | None = None
     physicalSetting: str | None = None
     recordingType: str | None = None
     taxonomicClass: str | None = None
-    totalAnnotatedDuration: NonNegativeFloat | None = None
+    totalAuditedDuration: NonNegativeFloat | None = None
     totalDuration: NonNegativeFloat | None = None
 
     @field_validator("*", mode="before")
@@ -41,6 +40,9 @@ class DatasetPaper(BaseModel):
     def empty_to_zero(cls, v: Any) -> Any:
         if v == "":
             return None
+        if str(v).startswith("[") and str(v).endswith("]"):
+            v = eval(v)
+            return v
         return v
 
     @field_validator("datePublished", mode="before")
@@ -55,23 +57,38 @@ class DatasetPaper(BaseModel):
         date_published = datetime.fromisoformat(v.split("T")[0]).date()
         return date_published
 
+    @field_validator("isSubset", mode="before")
+    @classmethod
+    def turn_to_bool(cls, v):
+        v = v.split("(")[0].strip()
+        if v.lower() == "yes":
+            return True
+        if v.lower() == "no":
+            return False
+        return v
 
-def export_datasets_to_csv(datasets_folder: Path, output_csv_path: Path) -> None:
-    """
-    Export the datasets in the datasets_folder to a CSV file at output_csv_path.
-    """
+    # TODO: decide on a granularity level
+    @field_validator("taxonomicClass", mode="before")
+    @classmethod
+    def get_tax_class(cls, v: str):
+        v = v.lower().split("(")[0].strip()
+        if len(v.split(",")) > 1:
+            v = "mixed"
+        return v
 
-    datasets = []
-    for dataset_file in datasets_folder.glob("*.json"):
-        dataset_dict = read_json(dataset_file)
-        dataset = DatasetPaper(**dataset_dict)
-        datasets.append(dataset.model_dump())
+    @model_validator(mode="after")
+    def validate_list_lengths(self):
+        if isinstance(self.numClasses, list) or isinstance(self.tasks, list):
+            lengths = {len(self.numClasses), len(self.tasks)}
 
-    df = pd.DataFrame(datasets)
-    df.to_csv(output_csv_path, index=False)
+            if len(lengths) > 1:
+                raise ValueError(
+                    f"numClasses and tasks must have the same length, but got {lengths}"
+                )
+        return self
 
 
-if __name__ == "__main__":
-    datasets_folder = Path(__file__).parent.parent / "datasets_paper_version"
-    output_csv_path = Path(__file__).parent.parent / "datasets_summary.csv"
-    export_datasets_to_csv(datasets_folder, output_csv_path)
+def read_json(file_path: Path) -> dict:
+    with open(file_path) as f:
+        data = json.load(f)
+    return data

@@ -1,26 +1,31 @@
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import seaborn as sns
 import seaborn.objects as so
 from adjustText import adjust_text
 from matplotlib import pyplot as plt
 
-from scripts.utils import Dataset, get_subset_datasets, read_json
+from scripts_review_paper.utils import DatasetPaper
 
 # plots that we would like to do:
 # - geographical coverage (but I would need some more specific localisation information)
-# - evolution of taxa over time (on a stacked bar plot)
 
 
 class DatasetsPlotter:
-    def __init__(self, num_datasets: int) -> None:
-        datasets_paths = get_subset_datasets(num_datasets)
-        self.datasets_paths = datasets_paths
-        datasets_dict = [read_json(data_path) for data_path in datasets_paths]
+    def __init__(self, datasets_csv_path) -> None:
+        self.datasets_df = pd.read_csv(datasets_csv_path)
+        self.datasets_df.drop("Responsible", axis=1, inplace=True)
+        self.datasets_df = self.datasets_df[self.datasets_df["To exclude?"] == False]
+        self.datasets_df = self.datasets_df[self.datasets_df["Done?"] == True]
+        self.datasets_df.drop(["To exclude?", "Done?"], axis=1, inplace=True)
+        self.datasets_df = self.datasets_df.replace({np.nan: None})
+
+        datasets_list = self.datasets_df.to_dict("records")
 
         # validate the fields and format them the way we want
-        self.datasets = [Dataset(**dataset_dict) for dataset_dict in datasets_dict]
+        self.datasets = [DatasetPaper(**dataset_dict) for dataset_dict in datasets_list]
         self.datasets_df = pd.DataFrame([dict(val_dat) for val_dat in self.datasets])
         self.plot_folder = Path(__file__).parent
 
@@ -86,7 +91,7 @@ class DatasetsPlotter:
                 "numClasses",
                 "totalDuration",
                 "labellingLevel",
-                "totalAnnotatedDuration",
+                "totalAuditedDuration",
                 "tasks",
             ]
         ]
@@ -99,7 +104,7 @@ class DatasetsPlotter:
         sns.scatterplot(
             data=df,
             x=df["numClasses"],
-            y=df["totalAnnotatedDuration"],
+            y=df["totalAuditedDuration"],
             hue=df["labellingLevel"],
             ax=axs[0],
         )
@@ -117,7 +122,7 @@ class DatasetsPlotter:
         # Label datasets with a high duration
         subset_tot_duration = df[(df["totalDuration"] > 90) | (df["numClasses"] > 100)]
         subset_tot_ann_duration = df[
-            (df["totalAnnotatedDuration"] > 90) | (df["numClasses"] > 100)
+            (df["totalAuditedDuration"] > 90) | (df["numClasses"] > 100)
         ]
         texts_0 = []
         texts_1 = []
@@ -125,7 +130,7 @@ class DatasetsPlotter:
             texts_0.append(
                 axs[0].text(
                     row["numClasses"],
-                    row["totalAnnotatedDuration"],
+                    row["totalAuditedDuration"],
                     row["name"],
                 )
             )
@@ -295,16 +300,20 @@ class DatasetsPlotter:
         plt.close()  # don't know if it's necessary
 
 
-def plot_plots(num_datasets: int) -> None:
-    plotter = DatasetsPlotter(num_datasets=num_datasets)
-    # print(plotter.datasets_df.dtypes)
+def plot_plots(datasets_csv_path) -> None:
+    plotter = DatasetsPlotter(datasets_csv_path=datasets_csv_path)
+    print(plotter.datasets_df.dtypes)
     # plotter.plot_taxa_over_time()
-    # plotter.plot_num_cat_duration()
-    # plotter.plot_tasks_over_time()
-    # plotter.plot_tasks_pie_chart()
-    # plotter.plot_num_classes_vs_num_annotations()
-    # plotter.plot_duration_over_time()
+    plotter.plot_num_cat_duration()
+    plotter.plot_tasks_over_time()
+    plotter.plot_tasks_pie_chart()
+    plotter.plot_num_classes_vs_num_annotations()
+    plotter.plot_duration_over_time()
 
 
 if __name__ == "__main__":
-    plot_plots(num_datasets=20)
+    plot_plots(
+        datasets_csv_path=Path.home()
+        / "Downloads"
+        / "Bioacoustics datasets - All the datasets.csv"
+    )
