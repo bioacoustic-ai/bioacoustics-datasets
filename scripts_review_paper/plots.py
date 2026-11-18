@@ -13,6 +13,35 @@ from scripts_review_paper.utils import DatasetPaper
 # - geographical coverage (but I would need some more specific localisation information)
 
 
+# WARNING: will explode the datasets with multiple tasks, so the number of datasets will be higher than the actual number of datasets in the CSV file. This is not a problem for the plots, but it is something to keep in mind.
+def clean_up_tasks_column(df: pd.DataFrame) -> pd.DataFrame:
+    context_tasks = [
+        "EmitterID",
+        "AddresseeID",
+        "EmitterPreAction",
+        "AddresseePreAction",
+        "EmitterPostAction",
+        "AddresseePostAction",
+        "Environment characteristics",
+    ]
+    # rename context-like tasks to "Context", keeping each task once per dataset
+    df["tasks"] = df["tasks"].apply(
+        lambda tasks: list(
+            dict.fromkeys(
+                "context" if task in context_tasks else task.lower().strip()
+                for task in (
+                    tasks if isinstance(tasks, list) else [tasks.lower().strip()]
+                )
+            )
+        )
+    )
+    df = df.explode(["tasks"], ignore_index=True)
+    # group tasks present in 5 datasets or less as "other"
+    task_counts = df["tasks"].map(df["tasks"].value_counts())
+    df["tasks"] = df["tasks"].where(task_counts > 5, "other")
+    return df
+
+#TODO: check that the number of datasets is the same as in the csv file
 class DatasetsPlotter:
     def __init__(self, datasets_csv_path) -> None:
         self.datasets_df = pd.read_csv(datasets_csv_path)
@@ -28,6 +57,8 @@ class DatasetsPlotter:
         self.datasets = [DatasetPaper(**dataset_dict) for dataset_dict in datasets_list]
         self.datasets_df = pd.DataFrame([dict(val_dat) for val_dat in self.datasets])
         self.plot_folder = Path(__file__).parent
+        self.plot_font_size = 25
+        self.save_dpi = 400
 
     def plot_taxa_over_time(self):
         df = self.datasets_df.copy()
@@ -92,67 +123,46 @@ class DatasetsPlotter:
                 "totalDuration",
                 "labellingLevel",
                 "totalAuditedDuration",
-                "tasks",
             ]
-        ]
-        # transform the dataset so that datasets with multiple tasks are split
-        df = df.explode(["numClasses", "tasks"], ignore_index=True)
+        ].copy()
+        # datasets with multiple tasks: sum the number of classes over all tasks
+        df["numClasses"] = df["numClasses"].apply(
+            lambda x: sum(x) if isinstance(x, list) else x
+        )
         print(df)
 
         # seaborn scatterplot to visualise the data
-        fig, axs = plt.subplots(1, 2, figsize=(10, 6))
+        fig, ax = plt.subplots(1, 1, figsize=(10, 6))
         sns.scatterplot(
             data=df,
             x=df["numClasses"],
             y=df["totalAuditedDuration"],
             hue=df["labellingLevel"],
-            ax=axs[0],
+            ax=ax,
         )
-        axs[0].set_yscale("log")
+        ax.set_yscale("log")
+        ax.set_xscale("log")
 
-        axs[1] = sns.scatterplot(
-            data=df,
-            x=df["numClasses"],
-            y=df["totalDuration"],
-            hue=df["labellingLevel"],
-            ax=axs[1],
-        )
-        axs[1].set_yscale("log")
-
-        # Label datasets with a high duration
-        subset_tot_duration = df[(df["totalDuration"] > 90) | (df["numClasses"] > 100)]
+        # Label datasets with a high duration or many classes
+        # (rows without a duration are not plotted, and NaN positions break adjust_text)
         subset_tot_ann_duration = df[
-            (df["totalAuditedDuration"] > 90) | (df["numClasses"] > 100)
-        ]
+            (df["totalAuditedDuration"] > 1000) | (df["numClasses"] > 200)
+        ].dropna(subset=["numClasses", "totalAuditedDuration"])
         texts_0 = []
-        texts_1 = []
         for _, row in subset_tot_ann_duration.iterrows():
             texts_0.append(
-                axs[0].text(
+                ax.text(
                     row["numClasses"],
                     row["totalAuditedDuration"],
                     row["name"],
                 )
             )
-        for _, row in subset_tot_duration.iterrows():
-            texts_1.append(
-                axs[1].text(
-                    row["numClasses"],
-                    row["totalDuration"],
-                    row["name"],
-                )
-            )
+
         adjust_text(
             texts_0,
-            ax=axs[0],
+            ax=ax,
             arrowprops=dict(arrowstyle="->", color="gray"),
         )
-        adjust_text(
-            texts_1,
-            ax=axs[1],
-            arrowprops=dict(arrowstyle="->", color="gray"),
-        )
-        axs[0].legend_.remove()
         plt.savefig(self.plot_folder / "num_cat_vs_duration.png", bbox_inches="tight")
         plt.close()
 
@@ -160,8 +170,8 @@ class DatasetsPlotter:
         df = self.datasets_df.copy()
         df = df[["datePublished", "tasks"]]
         df["datePublished"] = pd.to_datetime(df["datePublished"], format="%Y%m%d")
-        df = df.explode(["tasks"], ignore_index=True)
 
+        df = clean_up_tasks_column(df)
         # Number of datasets published on each date, per taxon
         df = (
             df.groupby(["datePublished", "tasks"])
@@ -214,7 +224,7 @@ class DatasetsPlotter:
     def plot_tasks_pie_chart(self):
         df = self.datasets_df.copy()
         df = df[["tasks"]]
-        df = df.explode(["tasks"], ignore_index=True)
+        df = clean_up_tasks_column(df)
 
         # count the occurences of each task
         counts = df["tasks"].value_counts().reset_index()
@@ -263,10 +273,11 @@ class DatasetsPlotter:
             ax=ax,
         )
         ax.set_yscale("log")
+        ax.set_xscale("log")
 
         # Label datasets with a high duration
         subset_tot_ann_duration = df[
-            (df["numClasses"] > 50) & (df["numAnnotations"] > 10000)
+            (df["numClasses"] > 200) & (df["numAnnotations"] > 10000)
         ]
         texts = []
         for _, row in subset_tot_ann_duration.iterrows():
@@ -304,9 +315,9 @@ def plot_plots(datasets_csv_path) -> None:
     plotter = DatasetsPlotter(datasets_csv_path=datasets_csv_path)
     print(plotter.datasets_df.dtypes)
     # plotter.plot_taxa_over_time()
-    plotter.plot_num_cat_duration()
-    plotter.plot_tasks_over_time()
-    plotter.plot_tasks_pie_chart()
+    # plotter.plot_num_cat_duration()
+    # plotter.plot_tasks_over_time()
+    # plotter.plot_tasks_pie_chart()
     plotter.plot_num_classes_vs_num_annotations()
     plotter.plot_duration_over_time()
 
