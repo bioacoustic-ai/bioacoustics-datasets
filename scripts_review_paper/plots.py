@@ -97,7 +97,9 @@ class DatasetsPlotter:
         df["numDatasets"] = df.groupby("taxonomicClass")["count"].cumsum()
         print(df.head())
 
-        p = (
+        fig, ax = plt.subplots(figsize=(10, 9))
+
+        (
             so.Plot(
                 df,
                 x="datePublished",
@@ -108,12 +110,34 @@ class DatasetsPlotter:
                 so.Area(alpha=0.7),
                 so.Stack(),
             )
+            .on(ax)
             .plot()
         )
 
-        p.show()
-        p.save(self.plot_folder / "taxa_over_time.png", bbox_inches="tight")
-        plt.close()  # don't know if it's necessary
+        # .theme() is ignored when drawing on an existing Axes, so set sizes directly
+        ax.tick_params(labelsize=self.plot_font_size)
+        ax.xaxis.label.set_fontsize(self.plot_font_size)
+        ax.yaxis.label.set_fontsize(self.plot_font_size)
+
+        # Move the legend from the figure into the axes
+        fig_legend = fig.legends[0]
+        handles = fig_legend.legend_handles
+        labels = [t.get_text().capitalize() for t in fig_legend.texts]
+        fig.legends.remove(fig_legend)
+
+        ax.legend(
+            handles,
+            labels,
+            loc="upper left",
+            frameon=False,
+            fontsize=self.plot_font_size,
+        )
+        ax.set_xlabel("Date published")
+        ax.set_ylabel("Number of datasets")
+
+        fig.savefig(self.plot_folder / "taxa_over_time.png", bbox_inches="tight")
+        plt.show()
+        plt.close(fig)
 
     def plot_num_cat_duration(self):
         df: pd.DataFrame = self.datasets_df[
@@ -139,9 +163,22 @@ class DatasetsPlotter:
             y=df["totalAuditedDuration"],
             hue=df["labellingLevel"],
             ax=ax,
+            s=100
         )
         ax.set_yscale("log")
         ax.set_xscale("log")
+        # Show tick values as plain numbers (10, 100, 0.1) instead of 10^1, 10^2, 10^-1
+        ax.xaxis.set_major_formatter(lambda value, _: f"{value:g}")
+        ax.yaxis.set_major_formatter(lambda value, _: f"{value:g}")
+
+        # Font sizes for ticks, axis labels and legend (dataset names keep the default)
+        ax.tick_params(which="both", labelsize=self.plot_font_size)
+        ax.set_xlabel("Number of classes", fontsize=self.plot_font_size)
+        ax.set_ylabel("Audited duration (hours)", fontsize=self.plot_font_size)
+        legend = ax.get_legend()
+        plt.setp(legend.get_texts(), fontsize=self.plot_font_size - 4)
+        legend.set_title("Labelling level")
+        legend.get_title().set_fontsize(self.plot_font_size - 4)
 
         # Label datasets with a high duration or many classes
         # (rows without a duration are not plotted, and NaN positions break adjust_text)
@@ -233,18 +270,18 @@ class DatasetsPlotter:
         # plot the pie chart
         colors = sns.color_palette("pastel")
 
-        fig, ax = plt.subplots()
+        fig, ax = plt.subplots(figsize=(9, 9))
 
         wedges, texts, autotexts = ax.pie(
             counts["count"],
-            labels=counts["tasks"],
+            labels=counts["tasks"].str.capitalize(),
             colors=colors,
             startangle=90,
             autopct="%.0f%%",
-            wedgeprops=dict(width=0.5),
+            wedgeprops=dict(width=0.6),
+            textprops=dict(fontsize=self.plot_font_size),
         )
 
-        # ax.legend(wedges, labels, title="Classes", loc="center left", bbox_to_anchor=(1, 0, 0.5, 1))
         plt.savefig(self.plot_folder / "tasks.png", bbox_inches="tight")
         plt.show()
         plt.close()
@@ -300,27 +337,16 @@ class DatasetsPlotter:
         )
         plt.close()
 
-    def plot_duration_over_time(self):
-        df = self.datasets_df.copy()
-        df["datePublished"] = pd.to_datetime(df["datePublished"], format="%Y%m%d")
-        df = df[["datePublished", "totalDuration"]]
-        sns.scatterplot(data=df, x=df["datePublished"], y=df["totalDuration"])
-
-        plt.savefig(self.plot_folder / "duration_over_time.png", bbox_inches="tight")
-        plt.show()
-        plt.close()  # don't know if it's necessary
 
 
 def plot_plots(datasets_csv_path) -> None:
     plotter = DatasetsPlotter(datasets_csv_path=datasets_csv_path)
     print(plotter.datasets_df.dtypes)
-    # plotter.plot_taxa_over_time()
-    # plotter.plot_num_cat_duration()
+    plotter.plot_taxa_over_time()
+    plotter.plot_num_cat_duration()
     # plotter.plot_tasks_over_time()
-    # plotter.plot_tasks_pie_chart()
-    plotter.plot_num_classes_vs_num_annotations()
-    plotter.plot_duration_over_time()
-
+    plotter.plot_tasks_pie_chart()
+    #plotter.plot_num_classes_vs_num_annotations()
 
 if __name__ == "__main__":
     plot_plots(

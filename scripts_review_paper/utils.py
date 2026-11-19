@@ -40,6 +40,8 @@ class DatasetPaper(BaseModel):
     def empty_to_zero(cls, v: Any) -> Any:
         if v == "":
             return None
+        if isinstance(v, str):
+            v = v.strip()
         if str(v).startswith("[") and str(v).endswith("]"):
             v = eval(v)
             return v
