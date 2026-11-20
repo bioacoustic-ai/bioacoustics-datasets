@@ -167,3 +167,4 @@ datasets_json_subset/
 datasets_to_exclude/
 datasets_paper_version/
 plots/
+scripts_review_paper/coordinates_cache/

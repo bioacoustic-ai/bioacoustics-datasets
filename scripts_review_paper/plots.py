@@ -1,12 +1,17 @@
 from pathlib import Path
 
+import cartopy.crs as ccrs
 import numpy as np
 import pandas as pd
 import seaborn as sns
 import seaborn.objects as so
 from adjustText import adjust_text
 from matplotlib import pyplot as plt
+from matplotlib.colors import ListedColormap, LogNorm
 
+from scripts_review_paper.get_geographical_coordinates import (
+    get_missing_geographical_coordinates,
+)
 from scripts_review_paper.utils import DatasetPaper
 
 # plots that we would like to do:
@@ -337,16 +342,119 @@ class DatasetsPlotter:
         )
         plt.close()
 
+    #TODO: test that I have the right number of datasets
+    def get_geographical_coordinates(self):
+        df = self.datasets_df.copy()
+
+        # filter datasets and find datasets without geographical coordinates
+        df = df[df["physicalSetting"] == "Natural"]
+        df = df[df["isSubset"] == False]
+        df_missing_coords = df[df["coordinates"].isna()]
+        #df_missing_coords.to_csv(self.plot_folder / "datasets_missing_coordinates.csv", index=False)
+        df_missing_coords_fixed = get_missing_geographical_coordinates(df_missing_coords)
+        df = pd.concat([df[df["coordinates"].notna()], df_missing_coords_fixed])
+        df = df[["coordinates", "numAnnotations", "collectionType" ]] #TODO: also look at the duration! I think it would paint a different picture
+
+        # plot both recorded and constructed datasets on the same map, then one for each (or maybe, try to plot both with different colours? If one had both, then plot in a third colour)
+        df_constructed_datasets = df[df["collectionType"] == "Constructed"]
+        df_recorded_datasets = df[df["collectionType"] == "Recorded"]
+        self.plot_annotations_map(df_constructed_datasets, filename="annotations_map_constructed_datasets.png")
+        self.plot_annotations_map(df_recorded_datasets, filename="annotations_map_recorded_datasets.png")
+        self.plot_annotations_map(df, filename="annotations_map_all_datasets.png")
+        
+    def plot_annotations_map(
+        self, df: pd.DataFrame, filename: str = "annotations_map.png", gridsize: int = 80
+    ):
+        """Hexbin map (Equal Earth projection) of the density of annotations.
+
+        The annotations of each dataset are split equally across its locations.
+
+        Args:
+            df (pd.DataFrame): with columns `coordinates` ([lat, lon] or [[lat, lon], ...])
+                and `numAnnotations`.
+            filename (str): name of the saved figure.
+            gridsize (int): number of hexagons along the x-axis of the map.
+        """
+        # one row per location, weighted by the annotations of its dataset
+        lats, lons, weights = [], [], []
+        for _, row in df.iterrows():
+            coords = row["coordinates"]
+            if coords is None or pd.isna(row["numAnnotations"]):
+                continue
+            if not isinstance(coords[0], list):
+                coords = [coords]
+            for lat, lon in coords:
+                lats.append(lat)
+                lons.append(lon)
+                weights.append(row["numAnnotations"] / len(coords))
+        n_skipped = len(df) - df["numAnnotations"].notna().sum()
+        print(f"Plotting {len(df)} datasets with {len(lats)} locations on the map")
+        if n_skipped:
+            print(f"{n_skipped} dataset(s) without numAnnotations are not on the map")
+
+        projection = ccrs.EqualEarth()
+        points = projection.transform_points(
+            ccrs.PlateCarree(), np.array(lons), np.array(lats)
+        )
+        extent = (*projection.x_limits, *projection.y_limits)
+
+        fig, ax = plt.subplots(figsize=(16, 9), subplot_kw={"projection": projection})
+        ax.set_global()
+
+        # grey hexagons over the whole map, then the hexagons with annotations
+        # on the same grid (same gridsize and extent)
+        empty = ax.hexbin(
+            points[:, 0],
+            points[:, 1],
+            gridsize=gridsize,
+            extent=extent,
+            cmap=ListedColormap(["#f0efec"]),
+            edgecolors="white",
+            linewidths=0.3,
+        )
+        hexagons = ax.hexbin(
+            points[:, 0],
+            points[:, 1],
+            C=weights,
+            reduce_C_function=np.sum,
+            gridsize=gridsize,
+            extent=extent,
+            # skip the near-white start of "Blues" so that low values stay
+            # distinguishable from the grey empty hexagons
+            cmap=ListedColormap(plt.get_cmap("Blues")(np.linspace(0.25, 1, 256))),
+            norm=LogNorm(),
+            edgecolors="white",
+            linewidths=0.3,
+        )
+        for collection in (empty, hexagons):
+            collection.set_clip_path(ax.patch)
+
+        ax.coastlines(linewidth=0.5, color="#6b6b6b")
+        ax.spines["geo"].set_edgecolor("#6b6b6b")
+
+        colorbar = fig.colorbar(
+            hexagons, ax=ax, orientation="horizontal", shrink=0.6, pad=0.04
+        )
+        colorbar.set_label(
+            "Number of annotations per hexagon", fontsize=self.plot_font_size
+        )
+        colorbar.ax.tick_params(labelsize=self.plot_font_size * 0.8)
+
+        fig.savefig(self.plot_folder / filename, bbox_inches="tight", dpi=self.save_dpi)
+        plt.close(fig)
+
+        
 
 
 def plot_plots(datasets_csv_path) -> None:
     plotter = DatasetsPlotter(datasets_csv_path=datasets_csv_path)
-    print(plotter.datasets_df.dtypes)
-    plotter.plot_taxa_over_time()
-    plotter.plot_num_cat_duration()
-    # plotter.plot_tasks_over_time()
-    plotter.plot_tasks_pie_chart()
+    #print(plotter.datasets_df.dtypes)
+    #plotter.plot_taxa_over_time()
+    #plotter.plot_num_cat_duration()
+    #plotter.plot_tasks_over_time()
+    #plotter.plot_tasks_pie_chart()
     #plotter.plot_num_classes_vs_num_annotations()
+    plotter.get_geographical_coordinates()
 
 if __name__ == "__main__":
     plot_plots(
